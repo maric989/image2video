@@ -33,14 +33,20 @@ PROJECTS_DIR = Path("projects")
 FONT = "/System/Library/Fonts/Supplemental/Impact.ttf"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_SIZE = (1080, 1920)  # vertikalni Shorts/Reels format
-SUBTITLE_Y = int(VIDEO_SIZE[1] * 0.75)
+# Naslov i titlovi u gornjoj zoni (donjih ~20% rezerviše YouTube UI na telefonu;
+# donja polovina slike ostaje čista za likove).
+TITLE_Y = int(VIDEO_SIZE[1] * 0.045)
+SUBTITLE_Y = int(VIDEO_SIZE[1] * 0.145)
 SUBTITLE_FONT_SIZE = 50
 SUBTITLE_STROKE_WIDTH = 3
+# Whisper ponekad blago žuri ispred glasa — mali offset usklađuje titlove.
+CAPTION_DELAY = 0.12
 WHISPER_MODEL = "small"
 WORDS_PER_CHUNK = 3
 WHISPER_HINT_MAX_CHARS = 600
 IMAGE_TRANSITION_DURATION = 0.35
-KEN_BURNS_MAX_ZOOM = 1.04
+# Spori Ken Burns: dovoljno uočljiv na dugim kadrovima (8–12s), bez agresivnog cut-a.
+KEN_BURNS_MAX_ZOOM = 1.12
 
 
 class ConsoleProgressLogger(ProgressBarLogger):
@@ -184,9 +190,14 @@ def ucitaj_plan(projekat: Path) -> list[dict]:
 
 
 def ucitaj_whisper_hint(projekat: Path, transcript: Path) -> str:
-    """Koristi projekatni hint ako postoji, inače početak transcripta."""
+    """Koristi projekatni hint ako postoji, inače početak transcripta.
+
+    Za EN: dugačak transcript-hint često natera Whisper da preskoči uvod —
+    zato se fallback skraćuje na prvu rečenicu.
+    """
     hint_fajl = projekat / "whisper_hint.txt"
-    izvor = hint_fajl if hint_fajl.is_file() else transcript
+    koristi_fajl = hint_fajl.is_file() and hint_fajl.read_text(encoding="utf-8").strip()
+    izvor = hint_fajl if koristi_fajl else transcript
     tekst = izvor.read_text(encoding="utf-8")
     tekst = re.sub(r"```.*?```", " ", tekst, flags=re.DOTALL)
     tekst = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", tekst)
@@ -194,6 +205,10 @@ def ucitaj_whisper_hint(projekat: Path, transcript: Path) -> str:
     tekst = re.sub(r"^\s{0,3}#{1,6}\s*", "", tekst, flags=re.MULTILINE)
     tekst = re.sub(r"[*_`~>#|]", " ", tekst)
     tekst = re.sub(r"\s+", " ", tekst).strip()
+    if not koristi_fajl and projekat.name.endswith("_en"):
+        # Bez auto-hint-a za EN: dug/isti uvod često natera Whisper da
+        # preskoči prve sekunde ("All political ideologies explained…").
+        return ""
     if len(tekst) > WHISPER_HINT_MAX_CHARS:
         tekst = tekst[:WHISPER_HINT_MAX_CHARS].rsplit(" ", 1)[0]
     return tekst
@@ -205,9 +220,11 @@ def pripremi_image_klip(putanja: Path, trajanje: float) -> ImageClip:
         klip = klip.on_color(
             size=VIDEO_SIZE, color=(0, 0, 0), pos=("center", "center")
         )
+    # Duži kadrovi dobijaju malo jači zoom da "dišu" do kraja scene.
+    ciljni_zoom = min(1.16, 1.0 + (KEN_BURNS_MAX_ZOOM - 1.0) * (0.7 + 0.03 * trajanje))
 
     def zumiraj(get_frame, vreme: float):
-        skala = 1 + (KEN_BURNS_MAX_ZOOM - 1) * min(vreme / trajanje, 1)
+        skala = 1 + (ciljni_zoom - 1) * min(vreme / max(trajanje, 0.01), 1)
         kadar = get_frame(vreme)
         sirina, visina = kadar.shape[1], kadar.shape[0]
         nova_sirina, nova_visina = round(sirina * skala), round(visina * skala)
@@ -337,13 +354,15 @@ def transkribuj_reci(wav: Path, hint: str, jezik: str = "sr") -> list[dict]:
         print(f"   initial_prompt: {hint[:80]}…")
     audio = ucitaj_audio_za_whisper(wav)
     model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+    # EN: VAD + condition_on_previous_text često gube uvod / halluciraju
+    # (npr. se_kapitalizam_en). SR ostaje sa VAD.
     segments, info = model.transcribe(
         audio,
         word_timestamps=True,
         language=jezik,
-        vad_filter=True,
+        vad_filter=(jezik != "en"),
         initial_prompt=hint or None,
-        condition_on_previous_text=True,
+        condition_on_previous_text=False,
     )
     print(f"   Detektovan jezik: {info.language} (p={info.language_probability:.2f})")
 
@@ -447,6 +466,8 @@ def napravi_caption_klip(
 ) -> ImageClip | None:
     if not reci:
         return None
+    start = start + CAPTION_DELAY
+    end = end + CAPTION_DELAY
     trajanje = max(end - start, 0.12)
     clip = ImageClip(np.asarray(napravi_caption_sliku(reci, aktivna_rec)))
     return (
@@ -527,11 +548,11 @@ def napravi_video(ime_projekta: str) -> None:
     title_clip = TextClip(
         naslov, fontsize=60, color="white", font=FONT, bg_color="black"
     )
-    title_clip = title_clip.set_position(("center", "bottom")).set_duration(
-        ukupno_trajanje
+    title_clip = title_clip.set_position(("center", TITLE_Y)).set_duration(
+        min(5.0, ukupno_trajanje)
     )
 
-    # Slojevi: slike → Whisper captions → glavni naslov
+    # Slojevi: slike → Whisper captions (gornji-srednji) → naslov na vrhu
     slojevi = [baza, *caption_klipovi, title_clip]
     finalni_video = CompositeVideoClip(slojevi, size=VIDEO_SIZE)
     finalni_video = finalni_video.set_audio(audio_klip)

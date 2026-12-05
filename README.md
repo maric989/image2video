@@ -11,7 +11,9 @@ projects/<ime>/
   ├── transcript.md   # OBAVEZNO — skripta / tekst
   ├── *.wav           # OBAVEZNO — gotova naracija
   ├── plan.md         # OBAVEZNO — vremena po slici
+  ├── plan_gif.md     # za GIF renderer — vremena po GIF sceni
   ├── slike/          # OBAVEZNO — slika1.jpeg, slika2.jpeg, …
+  ├── gifs/           # OPCIONO — slika1.gif, slika2.gif za gif_video.py
   ├── title.txt       # opciono — naslov na videu
   ├── whisper_hint.txt # opciono — termini / imena za Whisper
   └── gotov_video.mp4 # izlaz
@@ -40,6 +42,16 @@ python main.py nvidia1
 ```
 
 Izlaz: `projects/nvidia1/gotov_video.mp4`
+
+### Projekat sa GIF animacijama
+
+GIF-ovi se čuvaju odvojeno od običnih slika u `projects/<ime>/gifs/`. GIF renderer zahteva poseban `plan_gif.md` (u istom formatu kao `plan.md`); njegova imena scena moraju odgovarati GIF fajlovima (`Slika1` → `gifs/slika1.gif`). Ne koristi `plan.md` kao zamenu:
+
+```bash
+python gif_video.py bratva
+```
+
+Izlaz: `projects/bratva/gotov_video_gif.mp4`. GIF animacije se ponavljaju do kraja scene iz plana; postojeći `main.py` i `gotov_video.mp4` ostaju nepromenjeni.
 
 ## Novi projekat
 
@@ -131,7 +143,7 @@ Vidi [`requirements.txt`](requirements.txt):
 ## Napomene
 
 - Format izlaza je vertikalni (Shorts/Reels).
-- Naslov u crnoj traci dolazi iz `title.txt`, inače iz imena foldera. Whisper titlovi su odvojeni od naslova i žutom bojom ističu trenutno izgovorenu reč.
+- Naslov u crnoj traci dolazi iz `title.txt`, inače iz imena foldera, i prikazuje se samo prvih 5 sekundi (ili do kraja kraćeg videa). Whisper titlovi su odvojeni od naslova i žutom bojom ističu trenutno izgovorenu reč.
 - Whisper hint se podešava u opcionom `whisper_hint.txt`; ako ga nema, koristi se početak obaveznog `transcript.md`.
 - Slike automatski prelaze jedna u drugu kratkim crossfade-om (do 0,35 sekundi); `plan.md` ne treba menjati, a trajanje videa ostaje vezano za audio.
 - Slike dobijaju blagi centralni zoom do 4% tokom scene. Titlovi su manji, sa crnim obrubom bez pune crne pozadine, i pozicionirani u donjoj trećini.
